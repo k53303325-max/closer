@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     use_sqlite: bool = Field(default=False, validation_alias="USE_SQLITE")
     redis_url: str = Field(default="redis://localhost:6379/0", validation_alias="REDIS_URL")
 
-    @field_validator("use_sqlite", mode="before")
+    @field_validator("use_sqlite", "contracts_free_unlimited", mode="before")
     @classmethod
     def parse_bool(cls, v: object) -> bool:
         if isinstance(v, bool):
@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     )
 
     contract_price_rub: int = Field(default=99, validation_alias="CONTRACT_PRICE_RUB")
+    contracts_free_unlimited: bool = Field(
+        default=True,
+        validation_alias="CONTRACTS_FREE_UNLIMITED",
+        description="While true, no free-contract limit or billing gate.",
+    )
 
     webhook_url: str | None = Field(default=None, validation_alias="WEBHOOK_URL")
 

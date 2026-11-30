@@ -18,6 +18,7 @@ from closer.services.contract_build import (
     party_from_draft,
 )
 from closer.services.draft_watermark import apply_draft_watermark
+from closer.config import get_settings
 from closer.services.profile_fields import ProfileDraft
 
 logger = logging.getLogger(__name__)
@@ -34,7 +35,13 @@ class DraftFile:
     media_type: str  # pdf | docx
 
 
+def free_contracts_unlimited() -> bool:
+    return bool(get_settings().contracts_free_unlimited)
+
+
 def free_contracts_left(user: User) -> int:
+    if free_contracts_unlimited():
+        return FREE_CONTRACTS
     return max(0, FREE_CONTRACTS - user.free_contracts_used)
 
 
@@ -166,6 +173,8 @@ async def render_draft_file(
 
 
 async def bump_free_contract_usage(session: AsyncSession, user: User) -> None:
+    if free_contracts_unlimited():
+        return
     if user.free_contracts_used < FREE_CONTRACTS:
         user.free_contracts_used += 1
         await session.flush()

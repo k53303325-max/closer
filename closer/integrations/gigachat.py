@@ -7,9 +7,34 @@ from typing import Any, Literal, Protocol, TypedDict
 
 import httpx
 
+from closer.services.normalize import normalize_term
+
 logger = logging.getLogger(__name__)
 
 PaymentKey = Literal["prepay", "postpay", "split"]
+
+_TERM_HINTS = (
+    "до ",
+    "срок",
+    "конец",
+    "к ",
+    "недел",
+    "месяц",
+    "дн ",
+    "дней",
+    "январ",
+    "феврал",
+    "март",
+    "апрел",
+    "мая",
+    "июн",
+    "июл",
+    "август",
+    "сентябр",
+    "октябр",
+    "ноябр",
+    "декабр",
+)
 
 
 class ExtractResult(TypedDict, total=False):
@@ -23,6 +48,41 @@ class ExtractResult(TypedDict, total=False):
 
 class LLMClient(Protocol):
     async def classify_and_extract(self, user_text: str) -> ExtractResult: ...
+
+
+def _looks_like_term(text: str) -> bool:
+    low = text.lower()
+    if re.search(r"\d{1,2}\.\d{1,2}\.\d{2,4}", text):
+        return True
+    return any(h in low for h in _TERM_HINTS)
+
+
+def _extract_services(text: str) -> str | None:
+    low = text.lower().strip()
+    if len(low) < 4:
+        return None
+    if "логотип" in low:
+        return "разработке логотипа"
+    if "уборк" in low:
+        return "уборке помещения"
+    if any(
+        w in low
+        for w in (
+            "сдела",
+            "окаж",
+            "выполн",
+            "разработ",
+            "дизайн",
+            "монтаж",
+            "ремонт",
+            "консульт",
+            "услуг",
+        )
+    ):
+        return text.strip()[:500]
+    if len(text.strip()) >= 12:
+        return text.strip()[:500]
+    return None
 
 
 class FakeLLM:
@@ -50,24 +110,26 @@ class FakeLLM:
         payment: PaymentKey | None = None
         if "после" in text and "акт" in text:
             payment = "postpay"
-        elif "50" in text or "половин" in text or "аванс" in text:
+        elif "50" in text or "половин" in text or "аванс" in text or "вперёд" in text or "вперед" in text:
             payment = "split"
-        elif price:
+        elif "после подпис" in text and "договор" in text:
             payment = "prepay"
 
-        services = "оказанию услуг по запросу пользователя"
-        if "логотип" in text:
-            services = "разработке логотипа"
-        elif "уборк" in text:
-            services = "уборке помещения"
+        services = _extract_services(user_text)
+        term = normalize_term(user_text) if _looks_like_term(user_text) else None
+        if term and len(term) < 3:
+            term = None
 
-        return {
-            "supported": True,
-            "services": services,
-            "term": "до 30.11.2026",
-            "price": price,
-            "payment": payment,
-        }
+        out: ExtractResult = {"supported": True}
+        if services:
+            out["services"] = services
+        if term:
+            out["term"] = term
+        if price is not None:
+            out["price"] = price
+        if payment:
+            out["payment"] = payment
+        return out
 
 
 class GigaChatClient:
@@ -80,15 +142,8 @@ class GigaChatClient:
         # Minimal wiring: OAuth + chat/completions to be filled when key is available.
         async with httpx.AsyncClient(timeout=60.0) as client:
             _ = client  # placeholder for stage 2
-        logger.warning("GigaChatClient: API call not implemented yet, falling back shape")
-        payload = {
-            "supported": True,
-            "services": None,
-            "term": None,
-            "price": None,
-            "payment": None,
-        }
-        return json.loads(json.dumps(payload))
+        logger.warning("GigaChatClient: API not implemented, using FakeLLM extraction")
+        return await FakeLLM().classify_and_extract(user_text)
 
 
 def get_llm_client(auth_key: str | None) -> LLMClient:

@@ -48,6 +48,13 @@ from closer.texts import t
 logger = logging.getLogger(__name__)
 router = Router()
 
+_MISSING_LABELS = {
+    "services": "услуги",
+    "term": "срок",
+    "price": "стоимость",
+    "payment": "оплата",
+}
+
 
 def _deal_missing_fields(deal: dict) -> list[str]:
     out = []
@@ -201,9 +208,14 @@ async def pick_role(cb: CallbackQuery, state: FSMContext, session) -> None:
 
 @router.message(StateFilter(ComposeStates.deal_text), F.text)
 async def deal_text(message: Message, state: FSMContext, session) -> None:
+    raw = (message.text or "").strip()
+    if len(raw) < 4:
+        await message.answer(t("compose.deal_too_short"))
+        await message.answer(t("compose.ask_deal"))
+        return
     settings = get_settings()
     llm = get_llm_client(settings.gigachat_auth_key)
-    extracted = await llm.classify_and_extract(message.text)
+    extracted = await llm.classify_and_extract(raw)
     if not extracted.get("supported", True):
         await message.answer(t("compose.unsupported_type"))
         await send_main_menu(message)
@@ -232,11 +244,8 @@ async def deal_text(message: Message, state: FSMContext, session) -> None:
     if doc:
         await save_composing_state(session, doc, role=doc.user_role, deal=deal)
     await state.update_data(deal=deal)
-    missing = _deal_missing_fields(deal)
-    if missing:
-        await state.set_state(ComposeStates.ask_field)
-        await state.update_data(ask_field=missing[0])
-        await _send_field_prompt(message, missing[0])
+    if _deal_missing_fields(deal):
+        await _begin_missing_fields(message, state, deal)
         return
     await _start_profile_or_card(message, state, session, user, doc)
 
@@ -246,6 +255,17 @@ async def _send_field_prompt(message: Message, field: str) -> None:
         await message.answer(deal_field_prompt(field), reply_markup=payment_keyboard())
     else:
         await message.answer(deal_field_prompt(field), reply_markup=with_cancel([]))
+
+
+async def _begin_missing_fields(message: Message, state: FSMContext, deal: dict) -> None:
+    missing = _deal_missing_fields(deal)
+    if not missing:
+        return
+    human = ", ".join(_MISSING_LABELS[f] for f in missing)
+    await message.answer(t("compose.deal_incomplete", fields=human))
+    await state.set_state(ComposeStates.ask_field)
+    await state.update_data(ask_field=missing[0])
+    await _send_field_prompt(message, missing[0])
 
 
 async def _prompt_next_field(message: Message, state: FSMContext, session) -> None:
