@@ -1,6 +1,5 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from closer.bot.compose_keyboards import with_cancel
 from closer.bot.keyboards_stage1 import back_home_keyboard
 from closer.texts import t
 
@@ -13,11 +12,12 @@ def send_invite_card_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def invite_preview_keyboard() -> InlineKeyboardMarkup:
-    return with_cancel(
-        [
-            [InlineKeyboardButton(text=t("stage3.invite.view_btn"), callback_data="invite:view")],
-            [InlineKeyboardButton(text=t("stage3.invite.decline_btn"), callback_data="invite:decline")],
+def invite_preview_keyboard(document_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=t("stage3.invite.view_btn"), callback_data=f"invite:view:{document_id}")],
+            [InlineKeyboardButton(text=t("stage3.invite.decline_btn"), callback_data=f"invite:decline:{document_id}")],
+            [InlineKeyboardButton(text=t("menu.home"), callback_data="menu:home")],
         ]
     )
 
@@ -41,7 +41,7 @@ def review_keyboard(doc_id: int) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [_sign_row(doc_id, "begin", "stage3.sign.btn")],
             [InlineKeyboardButton(text=t("stage3.change.btn"), callback_data=f"change:pick:{doc_id}")],
-            [InlineKeyboardButton(text=t("stage3.invite.decline_btn"), callback_data="invite:decline")],
+            [InlineKeyboardButton(text=t("stage3.invite.decline_btn"), callback_data=f"invite:decline:{doc_id}")],
             [InlineKeyboardButton(text=t("menu.home"), callback_data="menu:home")],
         ]
     )

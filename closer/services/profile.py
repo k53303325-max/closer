@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,11 +13,18 @@ from closer.services.profile_fields import PROFILE_FIELDS, ProfileDraft
 from closer.services.validation import format_passport
 
 
+_DEV_CIPHER_B64 = base64.b64encode(b"closer-dev-local-encryption-key!").decode()
+
+
 def get_cipher() -> FieldCipher:
     settings = get_settings()
-    if not settings.pd_encryption_key:
-        raise RuntimeError("PD_ENCRYPTION_KEY is not set")
-    return FieldCipher(settings.pd_encryption_key)
+    key = settings.pd_encryption_key
+    if not key:
+        if settings.use_sqlite:
+            key = _DEV_CIPHER_B64
+        else:
+            raise RuntimeError("PD_ENCRYPTION_KEY is not set")
+    return FieldCipher(key)
 
 
 def profile_ready_for_contract(draft: ProfileDraft, is_executor: bool) -> bool:

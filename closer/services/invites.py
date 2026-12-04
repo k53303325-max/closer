@@ -68,6 +68,33 @@ def invite_link(bot_username: str, raw_token: str) -> str:
     return f"https://t.me/{bot_username}?start={payload}"
 
 
+async def find_counterparty_invite(
+    session: AsyncSession,
+    user_id: int,
+    doc_id: int | None = None,
+) -> Document | None:
+    if doc_id is not None:
+        doc = await session.scalar(
+            select(Document).where(
+                Document.id == doc_id,
+                Document.deleted_at.is_(None),
+                Document.counterparty_user_id == user_id,
+            )
+        )
+        if doc:
+            return doc
+    return await session.scalar(
+        select(Document)
+        .where(
+            Document.counterparty_user_id == user_id,
+            Document.deleted_at.is_(None),
+            Document.status.notin_(("signed", "declined", "deleted")),
+        )
+        .order_by(Document.updated_at.desc())
+        .limit(1)
+    )
+
+
 async def bind_counterparty(session: AsyncSession, doc: Document, user_id: int, actor_user_id: int) -> bool:
     if doc.counterparty_user_id and doc.counterparty_user_id != user_id:
         return False

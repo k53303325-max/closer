@@ -7,7 +7,7 @@ from typing import Any, Literal, Protocol, TypedDict
 
 import httpx
 
-from closer.services.normalize import normalize_term
+from closer.services.normalize import normalize_term, parse_price
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +104,7 @@ class FakeLLM:
         if any(h in text for h in unsupported_hints):
             return {"supported": False, "reason": "unsupported_deal_type"}
 
-        price_match = re.search(r"(\d[\d\s]{2,})", user_text.replace("\u00a0", " "))
-        price = int(re.sub(r"\s", "", price_match.group(1))) if price_match else None
+        price = parse_price(user_text)
 
         payment: PaymentKey | None = None
         if "после" in text and "акт" in text:

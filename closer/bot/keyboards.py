@@ -8,7 +8,12 @@ from aiogram.types import (
 from closer.texts import t
 
 
-def consent_keyboard(checked: bool, *, show_cancel: bool = False) -> InlineKeyboardMarkup:
+def consent_keyboard(
+    checked: bool,
+    *,
+    show_cancel: bool = False,
+    show_home: bool = False,
+) -> InlineKeyboardMarkup:
     mark = "☑" if checked else "☐"
     rows = [
         [InlineKeyboardButton(text=t("pep.toggle", mark=mark), callback_data="pep:toggle")],
@@ -16,6 +21,8 @@ def consent_keyboard(checked: bool, *, show_cancel: bool = False) -> InlineKeybo
     ]
     if show_cancel:
         rows.append([InlineKeyboardButton(text=t("compose.cancel"), callback_data="compose:cancel")])
+    if show_home:
+        rows.append([InlineKeyboardButton(text=t("menu.home"), callback_data="menu:home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

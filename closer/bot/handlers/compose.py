@@ -25,8 +25,11 @@ from closer.bot.handlers.stage1_common import send_main_menu
 from closer.bot.keyboards import contact_keyboard, remove_keyboard
 from closer.bot.states import ComposeStates, InviteStates, OnboardingStates
 from closer.config import get_settings
+from closer.db.models import DocumentVersion
 from closer.documents.parties import OOO, vat_text
 from closer.integrations.gigachat import get_llm_client
+from closer.integrations.storage import get_storage
+from sqlalchemy import select
 from closer.services.contract_build import format_card_text, party_from_draft
 from closer.services.documents_service import (
     create_composing_document,
@@ -525,9 +528,9 @@ async def _build_card(message: Message, state: FSMContext, session, user, doc, d
         return
 
     await state.set_state(ComposeStates.card)
-    await state.update_data(deal=deal, document_id=doc.id)
+    await state.update_data(deal=deal, document_id=doc.id, card_confirmed=False)
     caption = t("compose.card.docx_hint") if draft_file.media_type == "docx" else None
-    await message.answer(card, reply_markup=card_keyboard(doc.id))
+    await message.answer(card, reply_markup=card_keyboard(doc.id, confirmed=False))
     await message.answer_document(
         FSInputFile(draft_file.path, filename=draft_file.filename),
         caption=caption,
@@ -540,6 +543,55 @@ async def card_sign_legacy(cb: CallbackQuery, state: FSMContext, session, bot: B
     from closer.bot.handlers.stage3 import send_invite_from_card
 
     await send_invite_from_card(cb, state, session, bot, doc_id=None)
+
+
+async def _answer_draft_file(message: Message, session, doc) -> bool:
+    ver = await session.scalar(
+        select(DocumentVersion).where(
+            DocumentVersion.document_id == doc.id,
+            DocumentVersion.version_no == doc.current_version,
+        )
+    )
+    if not ver or not ver.pdf_storage_key:
+        await message.answer(t("compose.pdf_error"))
+        return False
+    path = await get_storage().path_for(ver.pdf_storage_key)
+    media = "docx" if str(path).endswith(".docx") else "pdf"
+    filename = "contract_draft.docx" if media == "docx" else "contract_draft.pdf"
+    caption = t("compose.card.docx_hint") if media == "docx" else None
+    await message.answer_document(FSInputFile(path, filename=filename), caption=caption)
+    return True
+
+
+@router.callback_query(F.data.startswith("compose:card:view"))
+async def card_view(cb: CallbackQuery, state: FSMContext, session) -> None:
+    data = await state.get_data()
+    doc_id = int(cb.data.split(":")[-1]) if cb.data and cb.data.split(":")[-1].isdigit() else data.get("document_id")
+    user = await get_or_create_user(session, tg_user_id=cb.from_user.id, tg_username=cb.from_user.username)
+    doc = await find_active_draft(session, user.id, doc_id)
+    if not doc:
+        await cb.answer(t("compose.resume_gone"), show_alert=True)
+        return
+    await _answer_draft_file(cb.message, session, doc)
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("compose:card:confirm"))
+async def card_confirm(cb: CallbackQuery, state: FSMContext, session) -> None:
+    data = await state.get_data()
+    doc_id = int(cb.data.split(":")[-1]) if cb.data and cb.data.split(":")[-1].isdigit() else data.get("document_id")
+    user = await get_or_create_user(session, tg_user_id=cb.from_user.id, tg_username=cb.from_user.username)
+    doc = await find_active_draft(session, user.id, doc_id)
+    if not doc:
+        await cb.answer(t("compose.resume_gone"), show_alert=True)
+        return
+    await state.update_data(card_confirmed=True, document_id=doc.id)
+    await cb.message.answer(t("compose.card.confirmed"))
+    try:
+        await cb.message.edit_reply_markup(reply_markup=card_keyboard(doc.id, confirmed=True))
+    except Exception:
+        logger.debug("could not update card markup", exc_info=True)
+    await cb.answer()
 
 
 @router.callback_query(F.data == "compose:card:edit")
@@ -642,7 +694,10 @@ async def delete_yes(cb: CallbackQuery, state: FSMContext, session) -> None:
 async def delete_no(cb: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(ComposeStates.card)
     data = await state.get_data()
-    await cb.message.answer(t("compose.delete.kept"), reply_markup=card_keyboard(data.get("document_id")))
+    await cb.message.answer(
+        t("compose.delete.kept"),
+        reply_markup=card_keyboard(data.get("document_id"), confirmed=bool(data.get("card_confirmed"))),
+    )
     await cb.answer()
 
 

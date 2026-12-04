@@ -51,9 +51,14 @@ async def send_pep_prompt(message: Message, state: FSMContext) -> None:
         pep_version=offer.version,
         pd_url=settings.pd_policy_url,
     )
+    flow = data.get("flow")
     await message.answer(
         text,
-        reply_markup=consent_keyboard(False, show_cancel=data.get("flow") == "compose"),
+        reply_markup=consent_keyboard(
+            False,
+            show_cancel=flow == "compose",
+            show_home=flow == "invite",
+        ),
     )
     doc = FSInputFile(settings.pep_offer_path, filename="pep_offer.md")
     await message.answer_document(doc, caption=t("pep.full_doc_caption"))
@@ -64,8 +69,13 @@ async def pep_toggle(cb: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     checked = not bool(data.get("pep_checked"))
     await state.update_data(pep_checked=checked)
+    flow = data.get("flow")
     await cb.message.edit_reply_markup(
-        reply_markup=consent_keyboard(checked, show_cancel=data.get("flow") == "compose")
+        reply_markup=consent_keyboard(
+            checked,
+            show_cancel=flow == "compose",
+            show_home=flow == "invite",
+        )
     )
     await cb.answer()
 

@@ -73,16 +73,22 @@ def profile_basis_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def card_keyboard(document_id: int | None = None) -> InlineKeyboardMarkup:
-    send_data = f"compose:card:send:{document_id}" if document_id else "compose:card:send"
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text=t("compose.card.edit"), callback_data="compose:card:edit")],
-            [InlineKeyboardButton(text=t("stage3.send.btn"), callback_data=send_data)],
-            [InlineKeyboardButton(text=t("compose.card.delete"), callback_data="compose:card:delete")],
-            [InlineKeyboardButton(text=t("menu.home"), callback_data="menu:home")],
-        ]
-    )
+def card_keyboard(document_id: int | None = None, *, confirmed: bool = False) -> InlineKeyboardMarkup:
+    doc = document_id or 0
+    view_data = f"compose:card:view:{doc}" if document_id else "compose:card:view"
+    rows = [
+        [InlineKeyboardButton(text=t("compose.card.edit"), callback_data="compose:card:edit")],
+        [InlineKeyboardButton(text=t("compose.card.view"), callback_data=view_data)],
+    ]
+    if confirmed:
+        send_data = f"compose:card:send:{doc}" if document_id else "compose:card:send"
+        rows.append([InlineKeyboardButton(text=t("stage3.send.btn"), callback_data=send_data)])
+        rows.append([InlineKeyboardButton(text=t("compose.card.delete"), callback_data="compose:card:delete")])
+    else:
+        confirm_data = f"compose:card:confirm:{doc}" if document_id else "compose:card:confirm"
+        rows.append([InlineKeyboardButton(text=t("compose.card.confirm"), callback_data=confirm_data)])
+    rows.append([InlineKeyboardButton(text=t("menu.home"), callback_data="menu:home")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def edit_fields_keyboard() -> InlineKeyboardMarkup:

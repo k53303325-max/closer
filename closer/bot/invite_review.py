@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from aiogram.fsm.context import FSMContext
 from aiogram.types import FSInputFile, Message
 
@@ -15,6 +17,8 @@ from closer.services.documents_service import render_final_contract
 from closer.services.profile import load_draft_from_db, profile_ready_for_contract
 from closer.bot.handlers.compose import _prompt_compose_profile
 from closer.texts import t
+
+logger = logging.getLogger(__name__)
 
 
 async def deliver_invite_review(message: Message, state: FSMContext, session, user: User) -> None:
@@ -45,7 +49,12 @@ async def deliver_invite_review(message: Message, state: FSMContext, session, us
         customer_d, executor_d = initiator_draft, draft
         customer_p, executor_p = (initiator_user.phone or "" if initiator_user else ""), user.phone or ""
 
-    ver, file = await render_final_contract(session, doc, customer_d, customer_p, executor_d, executor_p)
+    try:
+        ver, file = await render_final_contract(session, doc, customer_d, customer_p, executor_d, executor_p)
+    except Exception:
+        logger.exception("render_final_contract failed doc_id=%s", doc.id)
+        await message.answer(t("compose.pdf_error"))
+        return
     await state.set_state(InviteStates.review)
     await state.update_data(
         flow="invite",

@@ -37,10 +37,23 @@ def format_price_rub(amount: int) -> str:
 
 
 def parse_price(text: str) -> int | None:
-    digits = re.sub(r"[^\d]", "", text.replace("\u00a0", " "))
+    raw = text.replace("\u00a0", " ")
+    low = raw.lower().replace("ё", "е")
+    thous = re.search(
+        r"(\d[\d\s]*)\s*(?:тыс(?:яч[аи]?)?|т\.?\s*р\.?|k)(?:\s|$|[,.])",
+        low,
+        flags=re.IGNORECASE,
+    )
+    if thous:
+        base = int(re.sub(r"\s", "", thous.group(1)))
+        return base * 1000
+    digits = re.sub(r"[^\d]", "", raw)
     if not digits:
         return None
-    return int(digits)
+    value = int(digits)
+    if value < 1000 and re.search(r"\d", raw) and not re.search(r"[,.\s]\d{3}", raw):
+        return value
+    return value
 
 
 def normalize_term(raw: str, base: date | None = None) -> str:

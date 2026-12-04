@@ -42,7 +42,14 @@ from closer.services.documents_service import (
     save_composing_state,
 )
 from closer.services.fields_schema import payment_contract_text
-from closer.services.invites import bind_counterparty, create_invite, find_doc_by_invite, invite_link, parse_start_payload
+from closer.services.invites import (
+    bind_counterparty,
+    create_invite,
+    find_counterparty_invite,
+    find_doc_by_invite,
+    invite_link,
+    parse_start_payload,
+)
 from closer.services.normalize import format_price_rub, normalize_term, parse_price
 from closer.services.profile import load_draft_from_db
 from closer.services.sign_flow import MAX_ATTEMPTS, issue_code, mark_signed, verify_code
@@ -54,6 +61,19 @@ logger = logging.getLogger(__name__)
 router = Router()
 
 CHANGE_FIELDS = ("services", "term", "price", "payment")
+
+
+def _counterparty_role_label(cp_role: str) -> str:
+    if cp_role == "executor":
+        return t("compose.card.executor")
+    return t("compose.card.customer")
+
+
+def _parse_invite_doc_id(data: str) -> int | None:
+    parts = (data or "").split(":")
+    if len(parts) >= 3 and parts[-1].isdigit():
+        return int(parts[-1])
+    return None
 
 
 def _parse_doc_id_from_send_callback(data: str, state_data: dict) -> int | None:
@@ -76,6 +96,9 @@ async def send_invite_from_card(
     if doc_id is None:
         doc_id = _parse_doc_id_from_send_callback(cb.data or "", data)
     user = await get_or_create_user(session, tg_user_id=cb.from_user.id, tg_username=cb.from_user.username)
+    if not data.get("card_confirmed"):
+        await cb.answer(t("stage3.send.need_confirm"), show_alert=True)
+        return
     doc = await find_owner_sendable_draft(session, user.id, doc_id)
     if not doc or doc.status not in ("draft", "composing"):
         await cb.answer(t("stage3.send.not_ready"), show_alert=True)
@@ -91,10 +114,16 @@ async def send_invite_from_card(
     prof = await load_draft_from_db(session, user.id)
     name = prof.full_name or cb.from_user.full_name or "—"
     price = format_price_rub(int(deal["price"])) if deal.get("price") else "—"
-    share = t("stage3.send.share_text", name=name, services=deal.get("services", "—"), price=price, link=link)
-    await cb.message.answer(t("stage3.send.done", link=link))
-    await cb.message.answer(share)
-    await state.update_data(flow="compose", document_id=doc.id, deal=deal)
+    await cb.message.answer(
+        t(
+            "stage3.send.package",
+            name=name,
+            services=deal.get("services", "—"),
+            price=price,
+            link=link,
+        )
+    )
+    await state.update_data(flow="compose", document_id=doc.id, deal=deal, card_confirmed=False)
     try:
         await cb.message.edit_reply_markup(reply_markup=send_invite_card_keyboard())
     except Exception:
@@ -149,39 +178,59 @@ async def handle_invite_deep_link(message: Message, state: FSMContext, session, 
             initiator=name,
             services=doc.deal.get("services", "—"),
             price=price,
-            role=t(f"compose.role.{cp_role}"),
+            role=_counterparty_role_label(cp_role),
         ),
-        reply_markup=invite_preview_keyboard(),
+        reply_markup=invite_preview_keyboard(doc.id),
     )
     return True
 
 
-@router.callback_query(F.data == "invite:view")
-async def invite_view(cb: CallbackQuery, state: FSMContext, session) -> None:
+async def _continue_invite_onboarding(
+    message: Message,
+    state: FSMContext,
+    session,
+    user: User,
+    doc: Document,
+) -> None:
+    cp_role = counterparty_role(doc.user_role or "executor")
     await state.set_state(InviteStates.onboarding_gate)
-    user = await get_or_create_user(session, tg_user_id=cb.from_user.id, tg_username=cb.from_user.username)
+    await state.update_data(flow="invite", document_id=doc.id, invite_role=cp_role)
     settings = get_settings()
-    data = await state.get_data()
-    await state.update_data(flow="invite", document_id=data.get("document_id"))
     if not await user_has_pep_consent(session, user.id, settings.pep_offer_version):
-        await send_pep_prompt(cb.message, state)
-        await cb.answer()
+        await send_pep_prompt(message, state)
         return
     if not user.phone:
         await state.set_state(OnboardingStates.contact)
-        await cb.message.answer(t("contact.prompt"), reply_markup=contact_keyboard())
-        await cb.answer()
+        await message.answer(t("contact.prompt"), reply_markup=contact_keyboard())
         return
-    await deliver_invite_review(cb.message, state, session, user)
+    await deliver_invite_review(message, state, session, user)
+
+
+@router.callback_query(F.data.startswith("invite:view"))
+async def invite_view(cb: CallbackQuery, state: FSMContext, session) -> None:
+    user = await get_or_create_user(session, tg_user_id=cb.from_user.id, tg_username=cb.from_user.username)
+    doc_id = _parse_invite_doc_id(cb.data or "") or (await state.get_data()).get("document_id")
+    doc = await find_counterparty_invite(session, user.id, doc_id)
+    if not doc:
+        await cb.answer(t("stage3.invite.invalid"), show_alert=True)
+        return
+    try:
+        await _continue_invite_onboarding(cb.message, state, session, user, doc)
+    except Exception:
+        logger.exception("invite_view failed doc_id=%s user=%s", doc.id, user.id)
+        await cb.message.answer(t("bot.error_generic"))
     await cb.answer()
 
 
-@router.callback_query(F.data == "invite:decline")
+@router.callback_query(F.data.startswith("invite:decline"))
 async def invite_decline(cb: CallbackQuery, state: FSMContext, session) -> None:
-    data = await state.get_data()
-    doc = await session.get(Document, data.get("document_id"))
+    user = await get_or_create_user(session, tg_user_id=cb.from_user.id, tg_username=cb.from_user.username)
+    doc_id = _parse_invite_doc_id(cb.data or "") or (await state.get_data()).get("document_id")
+    doc = await find_counterparty_invite(session, user.id, doc_id)
+    if not doc:
+        doc = await session.get(Document, doc_id) if doc_id else None
     if doc:
-        cp_user = await get_or_create_user(session, tg_user_id=cb.from_user.id, tg_username=cb.from_user.username)
+        cp_user = user
         doc.status = "declined"
         initiator = await session.get(User, doc.owner_user_id)
         if initiator and initiator.tg_user_id:
